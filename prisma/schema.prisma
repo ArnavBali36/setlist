@@ -1,0 +1,145 @@
+// Setlist — relational schema for tracking concerts you've been to.
+//
+// Design notes:
+// - Concerts are the central fact table. A Concert has one Venue and a headlining
+//   Artist via the Tour it belongs to; opening acts come through ConcertOpener
+//   (many-to-many: a show can have multiple openers, an artist can open many).
+// - SetlistEntry is the play-by-play: ordered Songs per Concert, encore flag.
+// - Attendance is a join between User and Concert with a rating + notes.
+//
+// All write paths go through Prisma but the /stats pages use raw `prisma.$queryRaw`
+// for the aggregate queries (top artists, venues by city, monthly counts) so the
+// SQL is visible and indexed appropriately.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id          String   @id @default(cuid())
+  username    String   @unique
+  displayName String
+  email       String   @unique
+  createdAt   DateTime @default(now())
+
+  attendances Attendance[]
+
+  @@index([createdAt])
+}
+
+model Artist {
+  id         String  @id @default(cuid())
+  slug       String  @unique
+  name       String
+  genre      String?
+  formedYear Int?
+
+  tours    Tour[]
+  songs    Song[]
+  openerAt ConcertOpener[]
+
+  @@index([name])
+  @@index([genre])
+}
+
+model Venue {
+  id       String  @id @default(cuid())
+  slug     String  @unique
+  name     String
+  city     String
+  state    String?
+  country  String
+  capacity Int?
+
+  concerts Concert[]
+
+  @@index([city, country])
+  @@index([name])
+}
+
+model Tour {
+  id       String @id @default(cuid())
+  name     String
+  year     Int
+  artistId String
+
+  artist   Artist    @relation(fields: [artistId], references: [id], onDelete: Cascade)
+  concerts Concert[]
+
+  @@index([artistId, year])
+}
+
+model Concert {
+  id      String   @id @default(cuid())
+  date    DateTime @db.Date
+  tourId  String
+  venueId String
+  notes   String?
+
+  tour      Tour            @relation(fields: [tourId], references: [id], onDelete: Cascade)
+  venue     Venue           @relation(fields: [venueId], references: [id], onDelete: Restrict)
+  openers   ConcertOpener[]
+  setlist   SetlistEntry[]
+  attendees Attendance[]
+
+  @@unique([tourId, venueId, date])
+  @@index([date])
+  @@index([venueId, date])
+}
+
+model ConcertOpener {
+  concertId String
+  artistId  String
+  slot      Int
+
+  concert Concert @relation(fields: [concertId], references: [id], onDelete: Cascade)
+  artist  Artist  @relation(fields: [artistId], references: [id], onDelete: Cascade)
+
+  @@id([concertId, artistId])
+  @@index([artistId])
+}
+
+model Song {
+  id       String @id @default(cuid())
+  artistId String
+  title    String
+
+  artist   Artist         @relation(fields: [artistId], references: [id], onDelete: Cascade)
+  setlists SetlistEntry[]
+
+  @@unique([artistId, title])
+  @@index([title])
+}
+
+model SetlistEntry {
+  concertId String
+  songId    String
+  position  Int
+  isEncore  Boolean @default(false)
+
+  concert Concert @relation(fields: [concertId], references: [id], onDelete: Cascade)
+  song    Song    @relation(fields: [songId], references: [id], onDelete: Cascade)
+
+  @@id([concertId, position])
+  @@index([songId])
+}
+
+model Attendance {
+  userId    String
+  concertId String
+  rating    Int?
+  notes     String?
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  concert Concert @relation(fields: [concertId], references: [id], onDelete: Cascade)
+
+  @@id([userId, concertId])
+  @@index([userId, createdAt])
+  @@index([concertId])
+}
